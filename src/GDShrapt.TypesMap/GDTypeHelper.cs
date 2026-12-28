@@ -117,7 +117,7 @@ namespace GDShrapt.TypesMap
                     // Add builtin types (Vector2, Color, Array, etc.) with their methods
                     if (data.TypeDatas != null)
                     {
-                        AddEmbeddedBuiltinTypes(data.TypeDatas);
+                        AddEmbeddedBuiltinTypes(data.TypeDatas, data.Metadata.GodotVersion);
                     }
 
                     // Apply type inference metadata from embedded JSON
@@ -299,7 +299,7 @@ namespace GDShrapt.TypesMap
             {
                 var t = types[i];
 
-                if (t.Name.EndsWith("Instance", StringComparison.Ordinal))
+                if (t.Name.EndsWith("Instance", StringComparison.Ordinal) && !ClassDB.ClassExists(GetGodotTypeName(t)))
                     continue;
 
                 string name = GetGodotTypeName(t);
@@ -312,7 +312,8 @@ namespace GDShrapt.TypesMap
             }
 
             // Add builtin types (Vector2, Color, Array, etc.) with their methods
-            AddEmbeddedBuiltinTypes(typeDatas);
+            var version = Engine.GetVersionInfo()["string"].AsString();
+            AddEmbeddedBuiltinTypes(typeDatas, version);
 
             globalData.BuildEnumsConstants();
 
@@ -320,7 +321,7 @@ namespace GDShrapt.TypesMap
 
             var metadata = new GDAssemblyMetadata
             {
-                GodotVersion = Engine.GetVersionInfo()["string"].AsString(),
+                GodotVersion = version,
                 DataFormatVersion = 1,
                 ExtractedAt = DateTime.UtcNow,
                 Source = "Assembly"
@@ -412,6 +413,9 @@ namespace GDShrapt.TypesMap
                     loadedString = null;
                 }
             }
+
+            if (godotTypeName == "OpenXRExtensionWrapper")
+                AddOpenXRPointerMethods(methodDatas);
 
             return methodDatas;
         }
@@ -550,6 +554,9 @@ namespace GDShrapt.TypesMap
 
                 var declaringTypeName = declaring.GetGodotTypeName();
 
+                if (!ClassDB.ClassExists(declaringTypeName))
+                    return constants;
+
                 godotConstants = ClassDB.ClassGetEnumConstants(declaringTypeName, godotTypeName, true);
 
                 if (dotNetConstants.Length != godotConstants.Length)
@@ -596,6 +603,10 @@ namespace GDShrapt.TypesMap
 
         private static string[] GetGodotConstants(string godotTypeName)
         {
+            // Reflected helpers and delegates are not necessarily engine classes.
+            if (!ClassDB.ClassExists(godotTypeName))
+                return Array.Empty<string>();
+
             var constants = ClassDB.ClassGetIntegerConstantList(godotTypeName, true);
             var enums = ClassDB.ClassGetEnumList(godotTypeName, true);
             return constants.Except(enums.SelectMany(x => ClassDB.ClassGetEnumConstants(godotTypeName, x, true)).ToArray()).ToArray();
