@@ -1651,7 +1651,7 @@ namespace GDShrapt.TypesMap
         /// Adds builtin types (Vector2, Color, Array, etc.) with their methods to TypeDatas.
         /// These types are value types in Godot and have methods but are not classes.
         /// </summary>
-        internal static void AddEmbeddedBuiltinTypes(Dictionary<string, Dictionary<string, GDTypeData>> typeDatas)
+        internal static void AddEmbeddedBuiltinTypes(Dictionary<string, Dictionary<string, GDTypeData>> typeDatas, string? version)
         {
             // Primitive types - int
             AddBuiltinType(typeDatas, "int", typeof(long), new Dictionary<string, List<GDMethodData>>(),
@@ -1873,6 +1873,7 @@ namespace GDShrapt.TypesMap
                 ["insert"] = new() { CreateMethod("insert", "int", ("position", "int"), ("value", "Variant")) },
                 ["is_empty"] = new() { CreateMethod("is_empty", "bool") },
                 ["is_read_only"] = new() { CreateMethod("is_read_only", "bool") },
+                ["make_read_only"] = new() { CreateMethod("make_read_only", "void") },
                 ["is_typed"] = new() { CreateMethod("is_typed", "bool") },
                 ["map"] = new() { CreateMethod("map", "Array", ("method", "Callable")) },
                 ["max"] = new() { CreateMethod("max", "Variant") },
@@ -1919,6 +1920,7 @@ namespace GDShrapt.TypesMap
                 ["hash"] = new() { CreateMethod("hash", "int") },
                 ["is_empty"] = new() { CreateMethod("is_empty", "bool") },
                 ["is_read_only"] = new() { CreateMethod("is_read_only", "bool") },
+                ["make_read_only"] = new() { CreateMethod("make_read_only", "void") },
                 ["keys"] = new() { CreateMethod("keys", "Array") },
                 ["merge"] = new() { CreateMethodWithDefaults("merge", "void", ("dictionary", "Dictionary", false), ("overwrite", "bool", true)) },
                 ["merged"] = new() { CreateMethodWithDefaults("merged", "Dictionary", ("dictionary", "Dictionary", false), ("overwrite", "bool", true)) },
@@ -2733,6 +2735,58 @@ namespace GDShrapt.TypesMap
                 ["to_byte_array"] = new() { CreateMethod("to_byte_array", "PackedByteArray") },
             }, new Dictionary<string, GDPropertyData>(), new Dictionary<string, GDConstantInfo>(),
             PackedArrayTraits("Color"), PackedArrayOperators("PackedColorArray"));
+
+            // Refreshing embedded builtins must respect the source manifest's version.
+            if (Version.TryParse(version?.Split('-')[0], out var engine) && engine >= new Version(4, 8))
+            {
+                typeDatas["Basis"]["Godot.Basis"].MethodDatas!["is_orthonormal"] =
+                    new() { CreateMethod("is_orthonormal", "bool") };
+                typeDatas["Vector2"]["Godot.Vector2"].MethodDatas!["inverse"] =
+                    new() { CreateMethod("inverse", "Vector2") };
+            }
+        }
+
+        // Native pointer virtuals are visible to GDScript but omitted from GodotSharp.
+        // Use ClassDB to check presence and the engine's script-facing argument types.
+        private static void AddOpenXRPointerMethods(Dictionary<string, List<GDMethodData>> methods)
+        {
+            foreach (var entry in ClassDB.ClassGetMethodList("OpenXRExtensionWrapper", true))
+            {
+                var name = entry["name"].AsString();
+                if (name is not ("_set_projection_layer_and_get_next_pointer" or
+                    "_set_spatial_container_create_info_and_get_next_pointer" or
+                    "_set_spatial_container_views_locate_info_and_get_next_pointer"))
+                    continue;
+                if (methods.TryGetValue(name, out var overloads) && overloads.Count > 0)
+                    continue;
+
+                var args = entry["args"].AsGodotArray();
+                var parameters = args.Select((arg, i) => new GDParameterInfo
+                {
+                    Position = i,
+                    GDScriptTypeName = ((Variant.Type)arg.AsGodotDictionary()["type"].AsInt32()) switch
+                    {
+                        Variant.Type.Int => "int",
+                        Variant.Type.Rid => "RID",
+                        _ => null
+                    }
+                }).ToArray();
+                if (parameters.Any(p => p.GDScriptTypeName == null))
+                    continue;
+
+                methods[name] = new()
+                {
+                    new GDMethodData
+                    {
+                        GDScriptName = name,
+                        GDScriptReturnTypeName = "int",
+                        GDScriptParameterTypeNames = parameters.Select(p => p.GDScriptTypeName!).ToArray(),
+                        Parameters = parameters,
+                        IsVirtual = true,
+                        IsOverridable = true
+                    }
+                };
+            }
         }
 
         private static void AddBuiltinType(
